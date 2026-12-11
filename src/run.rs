@@ -111,6 +111,18 @@ impl Abi {
                 extra: "",
                 isa: None,
             }
+        } else if target == "riscv64gc-unknown-none-elf" {
+            Abi {
+                lr: "ra",
+                // jalr clears the low bit. Use an aligned, XLEN-wide return address.
+                ret: "0x000000008badf00c",
+                thumb: "",
+                size: 64,
+                // Both RNG hooks return a u8, zero-extended in a0 by the RV64 psABI.
+                return_res: "return res & 0x00000000000000ff",
+                extra: "",
+                isa: None,
+            }
         } else if matches!(target, "aarch64-unknown-linux-gnu" | "aarch64-unknown-none") {
             Abi {
                 lr: "x30",
@@ -140,7 +152,7 @@ impl Abi {
             }
         } else {
             bail!(
-                "unsupported target `{target}`: only thumb*, riscv32* and x86_64 targets are supported \
+                "unsupported target `{target}`: supported architectures are Thumb, RV32, RV64GC bare metal, AArch64 ELF, and x86_64 \
                  (make sure that `build.target` is set in checkct/.cargo/config.toml)"
             )
         })
@@ -763,15 +775,19 @@ mod tests {
             let ret = u64::from_str_radix(abi.ret.trim_start_matches("0x"), 16).unwrap();
             assert_eq!(ret % 4, 0);
         }
+        let rv64 = Abi::for_target("riscv64gc-unknown-none-elf").unwrap();
+        assert_eq!(rv64.lr, "ra");
+        assert_eq!(rv64.size, 64);
+        assert_eq!(rv64.ret, "0x000000008badf00c");
         // Unsupported
         for target in [
             "aarch64-apple-darwin",
             "aarch64_be-unknown-linux-gnu",
             "aarch64-unknown-linux-gnu_ilp32",
+            "riscv64gc-unknown-linux-gnu",
         ] {
             assert!(Abi::for_target(target).is_err(), "{target}");
         }
-        assert!(Abi::for_target("riscv64gc-unknown-none-elf").is_err());
         assert!(Abi::for_target("target").is_err());
     }
 }
