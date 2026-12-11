@@ -27,6 +27,21 @@ fn run(lib: &std::path::Path, args: &[&str]) -> (bool, String) {
     (output.status.success(), stdout)
 }
 
+fn set_targets(lib: &std::path::Path, targets: &[&str]) {
+    let config_path = lib.join("checkct/.cargo/config.toml");
+    let mut config: toml::Table = std::fs::read_to_string(&config_path)
+        .unwrap()
+        .parse()
+        .unwrap();
+    config["build"]["target"] = toml::Value::Array(
+        targets
+            .iter()
+            .map(|target| toml::Value::String((*target).to_owned()))
+            .collect(),
+    );
+    std::fs::write(config_path, toml::to_string(&config).unwrap()).unwrap();
+}
+
 #[test]
 fn subtle() {
     let _guard = serialize();
@@ -135,18 +150,7 @@ fn aarch64() {
     core::hint::black_box(PrivateRng.next_u64() ^ PublicRng.next_u64());"#,
     );
     // Exercise both supported ELF targets. The bare-metal target uses rust-lld by default.
-    let config_path = lib.join("checkct/.cargo/config.toml");
-    let mut config: toml::Table = std::fs::read_to_string(&config_path)
-        .unwrap()
-        .parse()
-        .unwrap();
-    config["build"]["target"] = toml::Value::Array(
-        ["aarch64-unknown-linux-gnu", "aarch64-unknown-none"]
-            .into_iter()
-            .map(|target| toml::Value::String(target.to_owned()))
-            .collect(),
-    );
-    std::fs::write(config_path, toml::to_string(&config).unwrap()).unwrap();
+    set_targets(&lib, &["aarch64-unknown-linux-gnu", "aarch64-unknown-none"]);
     edit_driver(&lib, "driver", |driver| {
         driver
             + r#"
@@ -222,5 +226,66 @@ pub fn secret_divisor() {
                 assert_eq!(status, Some(expected), "{target} {entrypoint}");
             }
         }
+    }
+}
+
+#[test]
+fn riscv64gc() {
+    let _guard = serialize();
+    let (_tmp, lib) = fixture("vulnerable_eq");
+    init(
+        &lib,
+        r#"let public = PublicRng.next_u64().to_le_bytes();
+    core::hint::black_box(vulnerable_eq::eq(&public, &[0; 8]));
+    // An unsigned byte returned in a0 has no secret bits above bit seven.
+    unsafe {
+        core::arch::asm!(
+            "call {rng}", "srli a0, a0, 8", "beqz a0, 2f", "nop", "2:",
+            rng = sym crate::rng::__checkct_private_rand,
+            clobber_abi("C"),
+        );
+    }"#,
+    );
+    let target = "riscv64gc-unknown-none-elf";
+    set_targets(&lib, &[target]);
+    edit_driver(&lib, "driver", |driver| {
+        driver
+            + r#"
+#[checkct]
+pub fn secret_branch() {
+    // Keep an actual branch that depends only on bit 63.
+    unsafe {
+        core::arch::asm!(
+            "bgez {secret}, 2f", "nop", "2:",
+            secret = in(reg) PrivateRng.next_u64(),
+            options(nomem, nostack),
+        );
+    }
+}
+
+#[checkct]
+pub fn secret_address() {
+    let table = core::hint::black_box([0u8; 2]);
+    let index = (PrivateRng.next_u64() >> 63) as usize;
+    // index is 0 or 1 and the volatile read preserves the access.
+    core::hint::black_box(unsafe { table.as_ptr().add(index).read_volatile() });
+}
+"#
+    });
+    let (success, stdout) = run(&lib, &[]);
+    assert!(!success);
+    let summary = stdout.split_once("Summary:").unwrap().1;
+    for (entrypoint, status) in [
+        ("driver::driver::checkct", "secure"),
+        ("driver::driver::secret_branch", "insecure"),
+        ("driver::driver::secret_address", "insecure"),
+    ] {
+        assert!(
+            summary.lines().any(|line| {
+                line.split_whitespace()
+                    .eq(["driver", target, entrypoint, status])
+            }),
+            "{target} {entrypoint} {status}"
+        );
     }
 }
