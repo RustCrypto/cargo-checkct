@@ -148,10 +148,10 @@ impl Abi {
 }
 
 /// A driver binary, built for a given target.
-struct Binary {
-    driver: String,
-    target: String,
-    path: PathBuf,
+pub(crate) struct Binary {
+    pub driver: String,
+    pub target: String,
+    pub path: PathBuf,
 }
 
 /// A binsec analysis to run.
@@ -262,7 +262,7 @@ fn legacy_x86_64_linker(dir: &Path) -> Result<Option<&'static str>> {
 }
 
 /// Build the drivers of the checkct workspace at `dir`, and return the resulting binaries.
-fn build_drivers(dir: &Path) -> Result<Vec<Binary>> {
+pub(crate) fn build_drivers(dir: &Path, target: Option<&str>) -> Result<Vec<Binary>> {
     let cargo_path = which("cargo").context("Failed to find cargo")?;
     let mut cmd = Command::new(cargo_path);
     cmd.current_dir(dir)
@@ -290,7 +290,9 @@ fn build_drivers(dir: &Path) -> Result<Vec<Binary>> {
     cflags.push_str(" -fno-stack-protector");
     cmd.env("CFLAGS", cflags.trim_start());
 
-    if let Some(linker) = legacy_x86_64_linker(dir)? {
+    if let Some(target) = target {
+        cmd.arg("--target").arg(target);
+    } else if let Some(linker) = legacy_x86_64_linker(dir)? {
         cmd.arg("--config").arg(format!(
             "target.x86_64-unknown-linux-gnu.linker=\"{linker}\""
         ));
@@ -337,6 +339,9 @@ fn build_drivers(dir: &Path) -> Result<Vec<Binary>> {
         bail!("Error while building drivers, see the cargo output above");
     }
 
+    if binaries.is_empty() {
+        bail!("Error: no driver binaries were built in {dir:?}");
+    }
     binaries.sort_by(|a, b| (&a.driver, &a.target).cmp(&(&b.driver, &b.target)));
     Ok(binaries)
 }
@@ -553,15 +558,8 @@ fn format_command(command: &Command) -> String {
 /// Build the drivers of the checkct workspace at `dir`, and verify each of their
 /// entrypoints with binsec.
 pub fn run_binsec(dir: &Path, options: &Options) -> Result<Vec<Report>> {
-    if !dir.join("Cargo.toml").exists() {
-        bail!("No checkct workspace found in {dir:?}, run `cargo-checkct init` first");
-    }
-
     let binsec_path = find_binsec()?;
-    let binaries = build_drivers(dir)?;
-    if binaries.is_empty() {
-        bail!("Error: no driver binaries were built in {dir:?}");
-    }
+    let binaries = build_drivers(dir, None)?;
 
     let mut reports = Vec::new();
     let mut jobs = Vec::new();

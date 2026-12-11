@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{path::PathBuf, thread, time::Duration};
+use std::{num::NonZeroU32, path::PathBuf, thread, time::Duration};
 
 use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
@@ -11,6 +11,7 @@ mod add;
 mod common;
 mod init;
 mod run;
+mod wasm;
 
 use add::add_driver;
 use init::init_workspace;
@@ -71,6 +72,25 @@ enum Command {
         #[arg(short, long, value_name = "N")]
         jobs: Option<usize>,
     },
+    /// Test executed paths in Wasmer's native code for wasm32 drivers with wasmcop
+    Wasm {
+        /// Path to the library containing the checkct directory
+        #[arg(short, long, value_name = "PATH")]
+        dir: Option<PathBuf>,
+
+        /// Wasmer backends to test on x86-64 Linux
+        #[arg(long, value_delimiter = ',', value_parser = ["cranelift", "singlepass", "llvm"],
+              default_value = "cranelift,singlepass")]
+        backend: Vec<String>,
+
+        /// Number of concrete executions per entrypoint and backend
+        #[arg(long, default_value = "4")]
+        iterations: NonZeroU32,
+
+        /// Seed for wasmcop's reproducible input generation
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+    },
     /// Add a verification driver to an existing checkct workspace
     Add {
         /// Set the path to the library containing the checkct workspace,
@@ -106,7 +126,7 @@ fn main() -> Result<()> {
             all_leaks,
             jobs,
         } => {
-            let dir = dir.unwrap_or(std::env::current_dir()?).join("checkct");
+            let dir = common::workspace_dir(&dir.unwrap_or(std::env::current_dir()?))?;
             let options = Options {
                 timeout: Duration::from_secs(timeout),
                 checks,
@@ -139,6 +159,15 @@ fn main() -> Result<()> {
                     }
                 }
             }
+        }
+        Command::Wasm {
+            dir,
+            backend,
+            iterations,
+            seed,
+        } => {
+            let dir = common::workspace_dir(&dir.unwrap_or(std::env::current_dir()?))?;
+            wasm::run(&dir, &backend, iterations, seed)
         }
         Command::Add { dir, name } => {
             let dir = dir.unwrap_or(std::env::current_dir()?);
