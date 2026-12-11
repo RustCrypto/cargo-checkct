@@ -2,10 +2,22 @@
 //
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use cargo_manifest::Manifest;
+
+pub fn workspace_dir(library: &Path) -> Result<PathBuf> {
+    let dir = library.join("checkct");
+    ensure!(
+        dir.join("Cargo.toml").exists(),
+        "No checkct workspace found in {dir:?}, run `cargo-checkct init` first"
+    );
+    Ok(dir)
+}
 
 /// Retrieve the name of the rust library at `path` from its cargo manifest.
 pub fn get_lib_name(path: &Path) -> Result<String> {

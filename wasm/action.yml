@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+name: cargo-checkct Wasm
+description: Check executed Wasmer native code for secret-dependent branches and addresses
+
+inputs:
+  directory:
+    description: Path to the library containing the checkct workspace
+    default: .
+  backend:
+    description: Comma-separated Wasmer backends (cranelift, singlepass)
+    default: cranelift,singlepass
+  iterations:
+    description: Number of executions per entrypoint and backend
+    default: '4'
+  setup-only:
+    description: Install the tools without building or checking drivers
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Check runner
+      if: runner.os != 'Linux' || runner.arch != 'X64'
+      shell: bash
+      run: |
+        echo "::error::The Wasm checks require an x86-64 Linux runner"
+        exit 1
+
+    - name: Install Memcheck
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends valgrind libc6-dbg
+
+    - name: Identify Wasmcop build
+      id: wasmcop
+      shell: bash
+      run: |
+        source /etc/os-release
+        echo "image=$ID-$VERSION_ID" >> "$GITHUB_OUTPUT"
+        echo "revision=8f1c74b6415d61af583e214cc10fa7f5c1e427cf" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Wasmcop binaries
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/checkct-wasm-tools/bin
+        key: cargo-checkct-wasmcop-v1-${{ steps.wasmcop.outputs.image }}-${{ runner.arch }}-${{ steps.wasmcop.outputs.revision }}
+
+    - name: Install Wasmcop and its matching runner
+      if: steps.cache.outputs.cache-hit != 'true'
+      working-directory: ${{ github.action_path }}/..
+      shell: bash
+      env:
+        WASMCOP_REV: ${{ steps.wasmcop.outputs.revision }}
+      run: |
+        source_args=(--git https://github.com/jedisct1/wasmcop --rev "$WASMCOP_REV")
+        install_root="$RUNNER_TEMP/checkct-wasm-tools"
+        cargo +stable install "${source_args[@]}" --root "$install_root" wasmcop-runner
+        cargo +stable install "${source_args[@]}" --root "$install_root" --no-default-features wasmcop
+
+    - name: Save Wasmcop binaries
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/checkct-wasm-tools/bin
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+
+    - name: Install cargo-checkct
+      working-directory: ${{ github.action_path }}/..
+      shell: bash
+      run: |
+        cargo +stable install --locked --path . --root "$RUNNER_TEMP/cargo-checkct"
+        echo "$RUNNER_TEMP/checkct-wasm-tools/bin" >> "$GITHUB_PATH"
+        echo "$RUNNER_TEMP/cargo-checkct/bin" >> "$GITHUB_PATH"
+
+    - name: Install the driver toolchain and Wasm target
+      if: inputs.setup-only != 'true'
+      shell: bash
+      working-directory: ${{ inputs.directory }}/checkct
+      run: |
+        rustup toolchain install
+        rustup target add wasm32-unknown-unknown
+
+    - name: Run the Wasm checks
+      if: inputs.setup-only != 'true'
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        BACKEND: ${{ inputs.backend }}
+        ITERATIONS: ${{ inputs.iterations }}
+      run: cargo-checkct wasm --dir "$DIRECTORY" --backend "$BACKEND" --iterations "$ITERATIONS"

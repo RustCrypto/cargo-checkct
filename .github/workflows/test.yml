@@ -29,11 +29,25 @@ jobs:
 
   # The workspace management commands do not require binsec
   macos:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run tests
         run: cargo test --bins --test cli
+
+  wasm:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./wasm
+        with:
+          setup-only: true
+      - name: Install the driver toolchain with rust-src for build-std
+        working-directory: template
+        run: rustup toolchain install
+      - name: Run the Wasm checks against Cranelift and Singlepass on x86-64
+        run: cargo test --locked --test wasm -- --ignored
 
   # Run the action as users would, on one of the examples
   action:
