@@ -41,7 +41,10 @@ pub fn init_workspace(path: &Path, name: &str) -> Result<()> {
     write_file(
         &workspace_dir.join("Cargo.toml"),
         &format!(
-            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/template/Cargo.toml")),
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/template/Cargo.toml.in"
+            )),
             members = format_args!("\"{name}\""),
         ),
     )?;

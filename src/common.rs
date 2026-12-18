@@ -53,7 +53,7 @@ pub fn create_macros_crate(workspace_dir: &Path) -> Result<()> {
         &macros_dir.join("Cargo.toml"),
         include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/template/checkct_macros/Cargo.toml"
+            "/template/checkct_macros/Cargo.toml.in"
         )),
     )?;
     write_file(
@@ -80,7 +80,7 @@ pub fn create_driver(workspace_dir: &Path, lib_name: &str, name: &str) -> Result
         &format!(
             include_str!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/template/driver/Cargo.toml"
+                "/template/driver/Cargo.toml.in"
             )),
             name = name,
             lib_name = lib_name
